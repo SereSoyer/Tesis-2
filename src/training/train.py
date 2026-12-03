@@ -14,7 +14,7 @@ import numpy as np
 import torch
 from src.datasets.classification import ClassificationDataset, make_loader
 from src.datasets.protocol import allowed_sources, check_rows, check_partitions, check_manifest_integrity
-from src.preprocessing.multispectral import Preprocess
+from src.preprocessing.source_standardize import build_preprocess, class_balance, validate_statistics
 from src.models.classifiers import build_model, MODELS
 from src.training.epochs import run_epoch
 
@@ -48,7 +48,13 @@ def validate_config(cfg):
     if type(cfg['seed']) is not int or not 0 <= cfg['seed'] < 2**32:
         raise ValueError('seed must be an integer in [0, 2**32)')
     if cfg['optimizer'] != 'AdamW' or cfg['loss'] != 'BCEWithLogitsLoss':
-        raise ValueError('Only AdamW and unweighted BCEWithLogitsLoss are implemented')
+        raise ValueError('Only AdamW and BCEWithLogitsLoss are implemented')
+    if cfg.get('class_balance') is not None:
+        b = cfg['class_balance']
+        if (b['method'] != 'inverse_frequency_mean_one' or b['fit_split'] != 'train'
+                or b['validation_loss'] != 'unweighted' or b['sampling'] != 'original_shuffle'
+                or b['scope'] != 'global_image_labels'):
+            raise ValueError('Expected explicit train-only class weighting and unweighted validation')
     if cfg['scheduler'] is not None or cfg['early_stopping'] is not None:
         raise ValueError('scheduler and early_stopping must be null in this base runner')
     for key in ('learning_rate', 'weight_decay', 'threshold'):
@@ -66,12 +72,17 @@ def prepare_data(cfg, root):
     for split in cfg['manifests']:
         check_manifest_integrity(cfg, root, split)
     p = cfg['preprocessing']
-    prep = Preprocess(p['channels'], p['nan_policy'], p['normalization'], p.get('mean'), p.get('std'))
+    prep = build_preprocess(p)
     datasets = {split: ClassificationDataset(root/path, root, prep, p['image_key'], p['layout'],
                                              allowed_datasets=allowed_sources(cfg))
                 for split, path in cfg['manifests'].items()}
     for split, ds in datasets.items():
         check_rows(cfg, ds.rows, split)
+    train_hash = hashlib.sha256((root/cfg['manifests']['train']).read_bytes()).hexdigest()
+    if p['normalization'] == 'train_source_standardize':
+        validate_statistics(p, train_hash, {r['dataset'] for r in datasets['train'].rows})
+    if cfg.get('class_balance') is not None and cfg['class_balance'] != class_balance(datasets['train'].rows, train_hash):
+        raise ValueError('Class weights differ from the immutable training labels')
     check_partitions({split: ds.rows for split, ds in datasets.items()})
     for field in ('sample_id', 'image_path'):
         def values(ds):
@@ -107,7 +118,7 @@ def restore_rng(state, loaders):
         loader.generator.set_state(state['loaders'][key])
 
 
-def run_experiment(cfg, root, output, resume=False):
+def run_experiment(cfg, root, output, resume=False, allow_completed=False):
     cfg = copy.deepcopy(cfg)
     root, output = Path(root).resolve(), Path(output).resolve()
     validate_config(cfg)
@@ -142,7 +153,7 @@ def run_experiment(cfg, root, output, resume=False):
         old_cfg.pop('epochs'); new_cfg.pop('epochs')
         if old_cfg != new_cfg or state['manifest_sha256'] != hashes or state['environment'] != environment:
             raise ValueError('Resume requires unchanged configuration, manifests and environment (except epochs)')
-        if cfg['epochs'] <= state['epoch']:
+        if cfg['epochs'] < state['epoch'] or (cfg['epochs'] == state['epoch'] and not allow_completed):
             raise ValueError('epochs must exceed the last completed epoch')
         model.load_state_dict(state['model'])
         optimizer.load_state_dict(state['optimizer'])
@@ -170,8 +181,16 @@ def run_experiment(cfg, root, output, resume=False):
     if device.type == 'cuda':
         torch.cuda.reset_peak_memory_stats(device)
     shape = (len(cfg['preprocessing']['channels']), cfg['image_size'], cfg['image_size'])
+    if start_epoch > cfg['epochs']:
+        write_json(output/'history.json', history)
+        write_json(output/'summary.json', {'completed_epochs': state['epoch'], 'best_epoch': best_epoch,
+            'checkpoint_metric': cfg['checkpoint_metric'], 'best_validation_value': best_value,
+            'parameters': sum(p.numel() for p in model.parameters()),
+            'epoch_seconds_total': sum(h[s]['seconds'] for h in history for s in ('train', 'val')),
+            'peak_cuda_memory_bytes_current_session': None, 'recovered_completed_checkpoint': True})
     for epoch in range(start_epoch, cfg['epochs']+1):
-        train = run_epoch(model, loaders['train'], device, cfg['threshold'], optimizer, shape)
+        train = run_epoch(model, loaders['train'], device, cfg['threshold'], optimizer, shape,
+                          class_weights=(cfg.get('class_balance') or {}).get('weights'))
         val = run_epoch(model, loaders['val'], device, cfg['threshold'], expected_shape=shape)
         value = val[cfg['checkpoint_metric']]
         if value is None:

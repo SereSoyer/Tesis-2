@@ -68,7 +68,7 @@ def evaluation(model, loader, device, threshold, rows, output=None):
     return aggregate_spatial(records), records
 
 
-def train(cfg, root, pseudo, output, resume=False):
+def train(cfg, root, pseudo, output, resume=False, allow_completed=False):
     cfg = copy.deepcopy(cfg)
     validate(cfg)
     root, pseudo, output = Path(root).resolve(), Path(pseudo).resolve(), Path(output)
@@ -102,7 +102,7 @@ def train(cfg, root, pseudo, output, resume=False):
         optimizer.load_state_dict(state['optimizer'])
         history, first_epoch = state['history'], state['epoch'] + 1
         best_value, best_epoch = state['best_value'], state['best_epoch']
-        if first_epoch > s['epochs']:
+        if first_epoch > s['epochs'] and not (allow_completed and state['epoch'] == s['epochs']):
             raise ValueError('Run already completed')
         if best_epoch == state['epoch']:
             save_checkpoint(output/'best.pt', state)
@@ -120,6 +120,13 @@ def train(cfg, root, pseudo, output, resume=False):
     write_json(output/'pseudo_source.json', train_ds.meta)
     if device.type == 'cuda':
         torch.cuda.reset_peak_memory_stats(device)
+    if first_epoch > s['epochs']:
+        write_json(output/'history.json', history)
+        write_json(output/'summary.json', dict(kind='pseudo_segmentation', branch=train_ds.meta['branch'],
+            completed_epochs=state['epoch'], best_epoch=best_epoch, best_validation_iou=best_value,
+            parameters=sum(p.numel() for p in model.parameters()), validation_gt_used_for_selection=True,
+            training_targets='pseudo_masks_only', seconds_total=sum(h['seconds'] for h in history),
+            peak_cuda_memory_bytes_current_session=None, recovered_completed_checkpoint=True))
     for epoch in range(first_epoch, s['epochs'] + 1):
         model.train()
         if device.type == 'cuda': torch.cuda.synchronize(device)

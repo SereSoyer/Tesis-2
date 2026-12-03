@@ -47,7 +47,9 @@ class ClassificationDataset(Dataset):
             array = file[self.image_key][:]
         if self.layout == 'CHW':
             array = np.moveaxis(array, 0, -1)
-        return {'image': self.preprocess(array), 'label': torch.tensor(float(row['label'])), 'sample_id': row['sample_id']}
+        image = (self.preprocess(array, source=row['dataset']) if getattr(self.preprocess, 'requires_source', False)
+                 else self.preprocess(array))
+        return {'image': image, 'label': torch.tensor(float(row['label'])), 'sample_id': row['sample_id']}
 
 def seed_worker(_):
     seed = torch.initial_seed() % 2**32

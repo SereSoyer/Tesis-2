@@ -5,6 +5,7 @@ import torch
 from torch.utils.data import Dataset
 from src.pipeline.artifacts import dataset, load_artifact, load_arrays, ground_truth, sha256
 from src.datasets.protocol import check_rows
+from src.pseudo_labels.masks import training_gate
 
 
 class PseudoTrainingDataset(Dataset):
@@ -12,6 +13,11 @@ class PseudoTrainingDataset(Dataset):
         self.meta, rows = load_artifact(pseudo_directory, 'pseudo_labels')
         if self.meta['split'] != 'train':
             raise ValueError('Only train pseudo-labels may be training targets')
+        gate = training_gate(cfg)
+        if (self.meta.get('presence_gate', 'predicted_presence') != gate
+                or training_gate(self.meta['config']) != gate
+                or any(r.get('presence_gate', 'predicted_presence') != gate for r in rows)):
+            raise ValueError('Pseudo-label training gate differs from experiment configuration')
         check_rows(cfg, rows, 'train')
         self.images = dataset(cfg, root, 'train')
         if self.meta['source_manifest_sha256'] != sha256(Path(root)/cfg['manifests']['train']):
@@ -21,6 +27,8 @@ class PseudoTrainingDataset(Dataset):
                 raise ValueError('Pseudo-label input configuration mismatch')
         if [r['sample_id'] for r in rows] != [r['sample_id'] for r in self.images.rows]:
             raise ValueError('Pseudo-label IDs/order differ from training data')
+        if [r['label'] for r in rows] != [r['label'] for r in self.images.rows]:
+            raise ValueError('Pseudo-label image labels differ from training manifest')
         self.rows, self.directory = rows, pseudo_directory
 
     def __len__(self):

@@ -12,7 +12,7 @@ import torch
 from torch import nn
 from src.localization.gradcam import GradCAM
 from src.models.classifiers import build_model
-from src.pseudo_labels.masks import normalize_map, pseudo_mask
+from src.pseudo_labels.masks import normalize_map, pseudo_mask, training_pseudo_mask
 from src.pipeline.artifacts import sha256, load_artifact, load_arrays, write_rows
 from src.pipeline.maps import generate
 from src.pipeline.pseudo import calibrate, materialize, evaluate
@@ -92,6 +92,29 @@ class PipelineTests(unittest.TestCase):
         self.assertFalse(pseudo_mask(np.ones((4, 4)), 0.2, 0.5).any())
         with self.assertRaises(ValueError): normalize_map(np.full((4, 4), np.nan))
 
+    def test_image_label_gate_is_train_only_and_preserves_empty_cam(self):
+        cam = np.array([[0., 0.8], [1., 0.2]])
+        np.testing.assert_array_equal(training_pseudo_mask(cam, 1, 0.5, split='train'),
+                                      [[0, 1], [1, 0]])
+        self.assertFalse(training_pseudo_mask(cam, 0, 0.5, split='train').any())
+        self.assertFalse(training_pseudo_mask(np.zeros((2, 2)), 1, 0.5, split='train').any())
+        for split in ('val', 'test'):
+            with self.assertRaisesRegex(ValueError, 'restricted to train'):
+                training_pseudo_mask(cam, 1, 0.5, split=split)
+        for label in (-1, 2, 0.5, np.nan, np.ones((2, 2))):
+            with self.assertRaisesRegex(ValueError, 'binary training image label'):
+                training_pseudo_mask(cam, label, 0.5, split='train')
+
+    def test_image_label_ablation_changes_only_gate_and_output_identity(self):
+        base = json.loads(Path('configs/experiments/l4s_roy_14_v1/pipeline.json').read_text())
+        variant = json.loads(Path('configs/experiments/l4s_roy_14_v1/pipeline_train_image_labels.json').read_text())
+        self.assertNotEqual(base['experiment_id'], variant['experiment_id'])
+        self.assertNotEqual(base['run_directory'], variant['run_directory'])
+        self.assertEqual(variant['pseudo_labels'].pop('train_gate'), 'image_label')
+        for key in ('experiment_id', 'run_directory'):
+            variant[key] = base[key]
+        self.assertEqual(base, variant)
+
     def fixture(self, root):
         cfg = json.loads(Path('configs/pipeline_l4s.json').read_text())
         cfg.update(device='cpu', image_size=8, threads=1)
@@ -148,6 +171,76 @@ class PipelineTests(unittest.TestCase):
             ds = PseudoTrainingDataset(cfg, root, root/'pseudo_train')
             with open(root/'pseudo_train'/ds.rows[0]['artifact_path'], 'ab') as stream: stream.write(b'changed')
             with self.assertRaisesRegex(ValueError, 'modified'): ds[0]
+
+    @patch('src.pipeline.maps.build_model', side_effect=lambda *a: TinyClassifier())
+    @patch('src.segmentation.train.DeepLabV3Plus', TinySegmenter)
+    def test_train_label_ablation_reuses_maps_without_changing_evaluation_or_classifier(self, _):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            base = self.fixture(root)
+            variant = copy.deepcopy(base)
+            variant['pseudo_labels']['train_gate'] = 'image_label'
+            classifier_hash = sha256(root/'classifier.pt')
+            for split in ('train', 'val', 'test'):
+                maps = root/f'maps_{split}'
+                generate(base, 'resnet18', split, root, maps)
+                meta, rows = load_artifact(maps, 'maps')
+                # Synthetic false positive, false negative, true positive.
+                for row, probability in zip(rows, (0.9, 0.1, 0.9)):
+                    row['probability'] = probability
+                write_rows(maps/'manifest.csv', rows)
+                meta['manifest_sha256'] = sha256(maps/'manifest.csv')
+                write_json(maps/'metadata.json', meta)
+            calibrate(root/'maps_val', root, root/'calibration')
+            calibration = root/'calibration/threshold.json'
+            source_hashes = {p: sha256(p) for p in root.glob('maps_*/*') if p.is_file()}
+            source_hashes[calibration] = sha256(calibration)
+            for split in ('train', 'val', 'test'):
+                baseline_out, variant_out = root/f'base_{split}', root/f'variant_{split}'
+                # Pseudo generation must never open a spatial ground-truth mask.
+                with patch('src.pipeline.pseudo.ground_truth', side_effect=AssertionError('GT opened')):
+                    materialize(root/f'maps_{split}', calibration, baseline_out)
+                    materialize(root/f'maps_{split}', calibration, variant_out, cfg=variant, root=root)
+                base_meta, baseline_rows = load_artifact(baseline_out, 'pseudo_labels')
+                meta, rows = load_artifact(variant_out, 'pseudo_labels')
+                base_masks = [load_arrays(baseline_out, r)['pseudo_mask'] for r in baseline_rows]
+                masks = [load_arrays(variant_out, r)['pseudo_mask'] for r in rows]
+                self.assertEqual(meta['presence_gate'], 'image_label' if split == 'train' else 'predicted_presence')
+                self.assertEqual(meta['config'], variant)
+                self.assertFalse(meta['masks_opened'])
+                if split == 'train':
+                    self.assertTrue(base_masks[0].any())
+                    self.assertFalse(masks[0].any())
+                    self.assertFalse(base_masks[1].any())
+                    self.assertTrue(masks[1].any())
+                    np.testing.assert_array_equal(masks[2], base_masks[2])
+                    self.assertEqual(meta['gate_statistics']['changed_from_predicted_gate'], 2)
+                    self.assertEqual(meta['gate_statistics']['positive_label_predicted_negative'], 1)
+                    self.assertEqual(meta['gate_statistics']['negative_label_predicted_positive'], 1)
+                else:
+                    for actual, expected in zip(masks, base_masks):
+                        np.testing.assert_array_equal(actual, expected)
+                    evaluate(variant_out, root, root/f'eval_{split}')
+            with self.assertRaisesRegex(ValueError, 'training gate differs'):
+                PseudoTrainingDataset(variant, root, root/'base_train')
+            with self.assertRaisesRegex(ValueError, 'training gate differs'):
+                PseudoTrainingDataset(base, root, root/'variant_train')
+            history = train(variant, root, root/'variant_train', root/'segmenter_variant')
+            self.assertEqual(len(history), 2)
+            evaluate_checkpoint(root/'segmenter_variant/best.pt', root, 'val', root/'segmenter_eval')
+            self.assertFalse(any(root.glob('train_*_mask.h5')))
+            self.assertEqual(sha256(root/'classifier.pt'), classifier_hash)
+            self.assertTrue(all(sha256(p) == digest for p, digest in source_hashes.items()))
+
+            # A relabeled artifact cannot substitute its labels for the training manifest.
+            meta, rows = load_artifact(root/'maps_train', 'maps')
+            rows[0]['label'] = '1'
+            write_rows(root/'maps_train/manifest.csv', rows)
+            meta['manifest_sha256'] = sha256(root/'maps_train/manifest.csv')
+            write_json(root/'maps_train/metadata.json', meta)
+            with self.assertRaisesRegex(ValueError, 'original manifest'):
+                materialize(root/'maps_train', calibration, root/'bad_labels', cfg=variant, root=root)
+            self.assertFalse((root/'bad_labels').exists())
 
     @patch('src.pipeline.maps.build_model', side_effect=lambda *a: TinyClassifier())
     @patch('src.segmentation.train.DeepLabV3Plus', TinySegmenter)

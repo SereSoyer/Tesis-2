@@ -4,11 +4,16 @@ import torch
 from src.evaluation import ClassificationMetrics
 
 
-def run_epoch(model, loader, device, threshold=0.5, optimizer=None, expected_shape=None):
+def run_epoch(model, loader, device, threshold=0.5, optimizer=None, expected_shape=None, class_weights=None):
     training = optimizer is not None
     model.train(training)
     metrics = ClassificationMetrics(threshold)
-    total_loss, count = 0.0, 0
+    total_loss, total_unweighted, count = 0.0, 0.0, 0
+    weights = None
+    if class_weights is not None:
+        weights = torch.as_tensor(class_weights, dtype=torch.float32, device=device)
+        if weights.shape != (2,) or not torch.isfinite(weights).all() or not (weights > 0).all():
+            raise ValueError('Expected finite positive weights for image classes [0, 1]')
     if device.type == 'cuda':
         torch.cuda.synchronize(device)
     start = time.perf_counter()
@@ -23,7 +28,9 @@ def run_epoch(model, loader, device, threshold=0.5, optimizer=None, expected_sha
             logits = model(images)
             if logits.shape != labels.shape:
                 raise ValueError('Expected one logit per image')
-            loss = torch.nn.functional.binary_cross_entropy_with_logits(logits, labels)
+            unweighted = torch.nn.functional.binary_cross_entropy_with_logits(logits, labels)
+            loss = (unweighted if weights is None else torch.nn.functional.binary_cross_entropy_with_logits(
+                logits, labels, weight=weights[labels.long()]))
             if not torch.isfinite(loss):
                 raise ValueError('Nonfinite loss')
             if training:
@@ -35,8 +42,11 @@ def run_epoch(model, loader, device, threshold=0.5, optimizer=None, expected_sha
             metrics.update(labels, logits.detach().sigmoid())
             count += labels.numel()
             total_loss += loss.item() * labels.numel()
+            total_unweighted += unweighted.item() * labels.numel()
     if device.type == 'cuda':
         torch.cuda.synchronize(device)
     report = metrics.compute()
     report.update(loss=total_loss/count, seconds=time.perf_counter()-start)
+    if weights is not None:
+        report['unweighted_loss'] = total_unweighted/count
     return report

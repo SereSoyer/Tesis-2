@@ -1,0 +1,14 @@
+{
+  "experiment_id": "l4s_roy_14_v1_all_proposals_seed42_v1",
+  "experiment_type": "completion_of_existing_proposals",
+  "classifier_training": false,
+  "proposal2_training": false,
+  "proposal3_segmenters": "one_per_branch_same_baseline_budget",
+  "cam_selection": "macro_iou_positive_validation",
+  "cam_tie_break": "original_condition_order",
+  "cam_test_conditions": "all_four_preexisting_conditions",
+  "threshold_policies": ["validation_selected", "fixed_original_validation_threshold"],
+  "recalibration": false,
+  "test_previously_observed": true,
+  "report_all_proposals": true
+}

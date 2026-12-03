@@ -19,9 +19,15 @@ def allowed_sources(cfg):
             raise ValueError('Integrated experiment requires explicit source_datasets')
         p = cfg['preprocessing']
         expected_channels = CHANNELS if cfg['dataset'] == INTEGRATED else list(range(14))
-        if (p['channels'] != expected_channels or p['normalization'] != 'per_image_minmax'
-                or p['nan_policy'] != 'error'):
+        if p['channels'] != expected_channels or p['nan_policy'] != 'error':
             raise ValueError('Integrated v1 requires the documented common-ten-band or fourteen-band preprocessing')
+        if p['normalization'] == 'train_source_standardize' and cfg['dataset'] == INTEGRATED14:
+            from src.preprocessing.source_standardize import validate_statistics
+            if cfg.get('preprocessing_experiment') != 'source_standardize_v1':
+                raise ValueError('Source standardization requires an explicit preprocessing experiment')
+            validate_statistics(p, cfg['manifest_sha256']['train'], SOURCES)
+        elif p['normalization'] != 'per_image_minmax':
+            raise ValueError('Integrated preprocessing requires min-max or the explicit standardization experiment')
         if (cfg['dataset'] == INTEGRATED14 and cfg.get('band_mapping_status') not in
                 ('verified', 'adopted_thesis_table1', EMPIRICAL_MAPPING)):
             raise ValueError('Fourteen-channel band mapping decision is pending')

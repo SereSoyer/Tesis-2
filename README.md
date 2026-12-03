@@ -12,6 +12,31 @@ Los datasets, ZIP, pesos, entornos, salidas completas de entrenamiento y borrado
 de tesis quedan fuera de Git. Los datos externos se preparan siguiendo la guía.
 Los archivos locales excluidos no se eliminan.
 
+### Versión final de la implementación
+
+El código incluye las cuatro propuestas comparadas en el entregable final:
+
+| Propuesta | Configuración | Ejecución |
+|---|---|---|
+| P1 · Original | [Pipeline común](configs/experiments/l4s_roy_14_v1/pipeline.json) | `scripts/run_joint_experiment.py` |
+| P2 · Etiquetas binarias de entrenamiento | [Filtro solo en train](configs/experiments/l4s_roy_14_v1/pipeline_train_image_labels.json) | `scripts/run_train_label_ablation.sh` |
+| P3 · CAM seleccionado en validación | [Métodos y capas](configs/experiments/l4s_roy_14_v1/cam_ablation.json) | `scripts/run_cam_ablation.sh` y `scripts/run_complete_proposals.sh` |
+| P4 · Combinada | [Estandarización y ponderación](configs/experiments/l4s_roy_14_v1/standardize_class_balance.json) | `scripts/run_standardize_balance.sh` y `scripts/run_final_test.sh` |
+
+La [guía de reproducción](docs/REPRODUCIBILIDAD.md) detalla el orden, los datos
+externos y los artefactos previos requeridos. `run_complete_proposals.sh`
+consolida la comparación de P1–P4 y completa los segmentadores de P3.
+
+El entregable final E3-7 reporta un Accuracy de 82,97 % para ResNet18 en P1
+(tabla 6.2) y un máximo observado de IoU macro positivo de segmentación de
+12,74 %, con pseudoetiquetas de ResNet18 en P4 (tabla 6.11). Este último indicador
+promedia el IoU de las 654 imágenes positivas de prueba, incluidas las predicciones
+vacías. Son cifras reportadas en la tesis, no una nueva ejecución de este checkout.
+La calidad espacial sigue siendo baja; una sola semilla, los cambios simultáneos
+en P4 y la exposición previa a resultados de prueba limitan las conclusiones.
+
+### Antecedentes de integración y experimento original
+
 **Integración Roy (04/10/2026):** reconstruidas y verificadas 806 muestras desde TIFF,
 con **14 canales**; 778 positivas y 28 negativas. Se prepararon manifiestos conjuntos
 con L4S (5.650 muestras), conservando sus particiones, y configuraciones para los
@@ -26,8 +51,8 @@ modelos con entradas de ambas fuentes, sin pasos de optimización. La documentac
 histórica menciona 34 pruebas aprobadas; para acreditar una nueva ejecución se debe
 conservar su log y versión. El usuario ya reportó train/validación/test
 completos en el servidor y entregó las tablas de la corrida con semilla 42.
-Ver [primer análisis del test conjunto](results/analysis/l4s_roy_14_v1_test_seed42_user_report/README.md):
-ResNet50 obtiene el mayor IoU macro positivo final (7,57 %), con calidad espacial
+Ver [primer análisis del test conjunto, correspondiente a P1](results/analysis/l4s_roy_14_v1_test_seed42_user_report/README.md):
+ResNet50 obtiene el mayor IoU macro positivo de segmentación en P1 (7,57 %), con calidad espacial
 aún baja. El análisis conserva las tablas recibidas; no verifica directamente
 los checkpoints remotos.
 Ver [preparación, entrenamiento y reanudación](docs/REPRODUCIBILIDAD.md).
@@ -35,7 +60,7 @@ Ver [resultados, exclusiones y siguientes pasos](docs/datasets/l4s_roy_14_v1.md)
 
 **Implementación ejecutable:** ver [guía del pipeline completo](docs/weak_pipeline.md)
 y [configuración común](configs/pipeline_l4s.json). Incluye los cuatro clasificadores
-elegidos, Grad-CAM adaptado, pseudomáscaras y una variante DeepLabv3+ común.
+elegidos, Grad-CAM y LayerCAM adaptados, pseudomáscaras y una variante DeepLabv3+ común.
 La configuración L4S histórica conserva su piloto de dos épocas. El experimento
 conjunto nuevo usa 50 épocas por clasificador y 50 por segmentador. Las propuestas
 antiguas de Roy siguen archivadas/deshabilitadas; no son las configuraciones activas.

@@ -12,6 +12,9 @@ No se han ejecutado aquí entrenamientos largos ni evaluación sobre test real.
   ResNet: `backbone.layer4`; DeiT: `backbone.blocks[-1].norm1`, excluyendo CLS
   y reorganizando tokens según el tamaño de parche real; MiT: `encoder.last_hidden_state`.
   La resolución nativa puede variar; compartir el algoritmo no elimina ese factor.
+  La [segunda ablación](REPRODUCIBILIDAD.md#8-segunda-ablación-grad-cam-frente-a-layercam-solo-validación)
+  añade LayerCAM y capas intermedias como opciones explícitas, manteniendo los
+  valores del baseline. Se evalúa por separado y no entrena redes.
 - Guardar el mapa firmado nativo, el mapa tras ReLU interpolado a la imagen (`raw`),
   el mapa normalizado, la probabilidad y magnitud del gradiente por muestra.
   Los mapas constantes se convierten a cero y quedan marcados. Gradientes espaciales
@@ -23,6 +26,10 @@ No se han ejecutado aquí entrenamientos largos ni evaluación sobre test real.
 - Compuerta de presencia: p<0,5 → pseudomáscara vacía. Se aplica en todos los splits.
   No se usa el label real para forzar máscaras vacías durante generación. Se preserva
   además la máscara umbralizada sin compuerta para análisis independiente.
+  Esta es la política del baseline (`train_gate` ausente o `predicted_presence`).
+  La [ablación con etiquetas de imagen](REPRODUCIBILIDAD.md#7-ablación-etiquetas-binarias-solo-en-pseudoetiquetas-de-train)
+  permite `pseudo_labels.train_gate=image_label` exclusivamente en train;
+  validación y test conservan siempre la compuerta predicha.
 - Refinamiento `none`: no se ha implementado CRF. No se guarda un resultado como
   "refinado" cuando no existe refinamiento. Añadirlo requiere una ablación explícita.
 - Segmentador compartido: variante DeepLabv3+ con encoder ResNet50 aleatorio,

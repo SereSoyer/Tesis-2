@@ -1,4 +1,4 @@
-"""Export Grad-CAM and classification predictions from an existing checkpoint."""
+"""Export configured gradient CAMs and predictions from an existing checkpoint."""
 import argparse
 import json
 from pathlib import Path
@@ -6,6 +6,7 @@ import numpy as np
 import torch
 from src.models.classifiers import build_model
 from src.localization.gradcam import GradCAM
+from src.localization.layercam import LayerCAM
 from src.pseudo_labels.masks import normalize_map
 from src.evaluation.classification import classification_metrics
 from src.training.train import write_json
@@ -19,8 +20,9 @@ def generate(cfg, branch, split, root, output):
     root, output = Path(root).resolve(), Path(output)
     device = setup(cfg['seed'], cfg['threads'], cfg['device'])
     spec = cfg['branches'][branch]
-    if spec['method'] != 'gradcam':
-        raise ValueError('This implementation supports explicitly configured Grad-CAM only')
+    methods = {'gradcam': GradCAM, 'layercam': LayerCAM}
+    if spec['method'] not in methods:
+        raise ValueError('Expected explicitly configured gradcam or layercam')
     checkpoint = root/spec['checkpoint']
     state = torch.load(checkpoint, map_location='cpu', weights_only=False)
     check_checkpoint_data(state, dict(cfg, _root=str(root)), split)
@@ -29,7 +31,7 @@ def generate(cfg, branch, split, root, output):
     ds = dataset(cfg, root, split)
     model = build_model(branch, len(cfg['preprocessing']['channels']), cfg['image_size']).to(device)
     model.load_state_dict(state['model'])
-    cam = GradCAM(model, branch)
+    cam = methods[spec['method']](model, branch, target_layer=spec['target_layer'])
     if cam.layer_name != spec['target_layer']:
         cam.close()
         raise ValueError('Configured target layer differs from implemented adapter')
@@ -51,7 +53,9 @@ def generate(cfg, branch, split, root, output):
                                 signed_native=result['signed_native'][0].cpu().numpy())
             row = dict(ds.rows[i], probability=probability, constant_map=constant,
                        gradient_l1=float(result['gradient_l1'][0].cpu()), artifact_path=path,
-                       artifact_sha256=sha256(output/path))
+                       artifact_sha256=sha256(output/path),
+                       native_height=int(result['signed_native'].shape[-2]),
+                       native_width=int(result['signed_native'].shape[-1]))
             rows.append(row)
             probabilities.append(probability)
             if (i+1) % 100 == 0:
@@ -72,7 +76,9 @@ def generate(cfg, branch, split, root, output):
         source_manifest_sha256=sha256(root/cfg['manifests'][split]),
         classifier_config=state['config'],
         manifest_sha256=sha256(output/'manifest.csv'), config=cfg, environment=environment(device),
-        method=spec['method'], target_layer=spec['target_layer'], masks_opened=False))
+        method=spec['method'], target_layer=spec['target_layer'], masks_opened=False,
+        spatial_adapter=cam.adapter,
+        transformer_layercam_experimental=spec['method'] == 'layercam' and branch in ('deit_small', 'mit_b1')))
     return output
 
 

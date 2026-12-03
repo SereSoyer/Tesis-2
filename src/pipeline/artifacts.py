@@ -15,7 +15,7 @@ import numpy as np
 import torch
 from src.datasets.classification import ClassificationDataset
 from src.datasets.protocol import allowed_sources, check_rows, check_manifest_integrity
-from src.preprocessing.multispectral import Preprocess
+from src.preprocessing.source_standardize import build_preprocess
 from src.evaluation.spatial import spatial_metrics
 
 
@@ -84,8 +84,7 @@ def dataset(cfg, root, split):
     check_manifest_integrity(cfg, root, split)
     p = cfg['preprocessing']
     ds = ClassificationDataset(Path(root)/cfg['manifests'][split], root,
-                               Preprocess(p['channels'], p['nan_policy'], p['normalization'],
-                                          p.get('mean'), p.get('std')), p['image_key'], p['layout'],
+                               build_preprocess(p), p['image_key'], p['layout'],
                                allowed_datasets=allowed_sources(cfg))
     if cfg['dataset'] not in ('landslide4sense', 'l4s_roy_common10_v1', 'l4s_roy_14_v1'):
         raise ValueError('Spatial pipeline requires an audited dataset protocol')

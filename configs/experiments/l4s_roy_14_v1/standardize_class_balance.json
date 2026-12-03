@@ -1,0 +1,19 @@
+{
+  "experiment_id": "l4s_roy_14_v1_standardize_class_balance_seed42",
+  "experiment_type": "combined_preprocessing_class_weight_ablation",
+  "run_directory": "results/ablations/l4s_roy_14_v1_standardize_class_balance_seed42",
+  "normalization": "train_source_standardize",
+  "class_weighting": "inverse_frequency_mean_one",
+  "fit_split": "train",
+  "evaluation_split": "val",
+  "test_enabled": false,
+  "train_gate": "predicted_presence",
+  "classifier_initialization": "fresh_same_seed_and_original_budget",
+  "validation_loss": "unweighted",
+  "cam_protocol": "inherit_all_conditions_and_layers_from_source_run",
+  "cam_selection": "macro_iou_positive_validation",
+  "cam_tie_break": "source_condition_order",
+  "segmentation_policy": "same_original_segmenter_and_budget_one_per_branch",
+  "segmentation_preprocessing": "same_fitted_source_statistics_as_classifiers",
+  "interpretation": "Combined intervention; separate normalization-only and weighting-only runs are needed to attribute each effect. Validation is used for selection, not final generalization claims."
+}

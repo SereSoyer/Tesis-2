@@ -1,0 +1,29 @@
+{
+  "experiment_id": "l4s_roy_14_v1_cam_methods_seed42",
+  "experiment_type": "validation_localization_ablation",
+  "base_config": "configs/experiments/l4s_roy_14_v1/pipeline.json",
+  "baseline_run": "results/joint/l4s_roy_14_v1_50ep_seed42",
+  "run_directory": "results/ablations/l4s_roy_14_v1_cam_methods_seed42",
+  "split": "val",
+  "reference_condition": "gradcam_original",
+  "probability_tolerance": 0.000001,
+  "metric_tolerance": 0.000001,
+  "conditions": [
+    {"id": "gradcam_original", "method": "gradcam", "layer_set": "original"},
+    {"id": "layercam_original", "method": "layercam", "layer_set": "original"},
+    {"id": "gradcam_intermediate", "method": "gradcam", "layer_set": "intermediate"},
+    {"id": "layercam_intermediate", "method": "layercam", "layer_set": "intermediate"}
+  ],
+  "intermediate_layers": {
+    "resnet18": "backbone.layer3",
+    "resnet50": "backbone.layer3",
+    "deit_small": "backbone.blocks[-2].norm1",
+    "mit_b1": "encoder.encoder.layer_norm[2]"
+  },
+  "transformer_layercam_policy": "experimental_spatial_feature_adaptation",
+  "threshold_policy": "same_validation_grid_per_condition_and_fixed_original_threshold",
+  "prior_ablation": "l4s_roy_14_v1_50ep_seed42_train_image_labels",
+  "prior_ablation_applied": false,
+  "training_enabled_in_runner": false,
+  "segmentation_enabled_in_runner": false
+}

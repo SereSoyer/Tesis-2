@@ -1,0 +1,29 @@
+{
+  "experiment_id": "l4s_roy_14_v1_cam_diagnostics_seed42",
+  "experiment_type": "validation_cam_diagnostics",
+  "run_directory": "results/diagnostics/l4s_roy_14_v1_cam_diagnostics_seed42",
+  "source_experiment_id": "l4s_roy_14_v1_cam_methods_seed42",
+  "split": "val",
+  "training_enabled": false,
+  "threshold_selection_enabled": false,
+  "audit_all_validation": true,
+  "selection": "same_eight_samples_as_seed42_gallery_not_selected_by_performance",
+  "probe_sample_ids": [
+    "l4s_validdata_115", "l4s_validdata_169", "point_0871", "point_0910",
+    "l4s_validdata_41", "l4s_validdata_225", "point_0924", "point_0374"
+  ],
+  "probability_tolerance": 0.000001,
+  "map_atol": 0.000001,
+  "map_rtol": 0.00001,
+  "occlusion": {
+    "patch_sizes": [16, 32],
+    "stride_divisor": 2,
+    "fills": ["channel_mean", "channel_median"],
+    "batch_size": 8,
+    "score": "original_positive_logit_minus_occluded_positive_logit",
+    "input_space": "after_original_preprocessing_no_renormalization",
+    "channels": "all_simultaneously",
+    "reference": "https://cs.nyu.edu/~fergus/papers/zeilerECCV2014.pdf"
+  },
+  "interpretation": "Diagnostic only. Parity concentration does not prove a bug. Occlusion depends on fill/patch size and can introduce out-of-distribution inputs. No automatic cause or winning method is selected."
+}
